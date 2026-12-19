@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import IOKit.hidsystem
-import SwiftUI
+import Observation
 import UniformTypeIdentifiers
 
 enum Mode: String, CaseIterable {
@@ -15,24 +15,37 @@ enum Mode: String, CaseIterable {
 final class TouchEdgeModel {
     var mode: Mode = .preview {
         didSet {
+            guard mode != oldValue else { return }
             recognizer = GestureRecognizer()
+            lastGesture = nil
             status = mode == .off ? "พักการตรวจจับ" : "รอท่าทาง"
         }
     }
-    var status = "รอท่าทาง"
-    var connected = false
-    var accessibility = CGPreflightPostEventAccess()
-    var target = UserDefaults.standard.url(forKey: "appTarget") ?? URL(fileURLWithPath: "/System/Applications/Calculator.app")
+    private(set) var status = "รอท่าทาง"
+    private(set) var lastGesture: Gesture?
+    private(set) var connected: Bool
+    private(set) var accessibility: Bool
+    private(set) var target: URL
     let appLibrary = [
         "/System/Applications/Apps.app", "/System/Applications/Launchpad.app"
     ].first { FileManager.default.fileExists(atPath: $0) }
     private var recognizer = GestureRecognizer()
     private var trackpad: Trackpad?
+    private let defaults: UserDefaults
+    private let checkAccessibility: () -> Bool
 
-    init() {
+    convenience init() {
+        self.init(defaults: .standard, connected: false, checkAccessibility: CGPreflightPostEventAccess)
         trackpad = Trackpad { [weak self] in self?.receive($0, count: $1, time: $2) }
         connected = trackpad != nil
-        if !connected { status = "เชื่อมต่อแทร็กแพดไม่ได้" }
+    }
+
+    init(defaults: UserDefaults, connected: Bool, checkAccessibility: @escaping () -> Bool) {
+        self.defaults = defaults
+        self.connected = connected
+        self.checkAccessibility = checkAccessibility
+        accessibility = checkAccessibility()
+        target = defaults.url(forKey: "appTarget") ?? URL(fileURLWithPath: "/System/Applications/Calculator.app")
     }
 
     func selectApp() {
@@ -43,14 +56,18 @@ final class TouchEdgeModel {
         panel.allowedContentTypes = [.applicationBundle]
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            self?.target = url
-            UserDefaults.standard.set(url, forKey: "appTarget")
+            self?.finishAppSelection(response, url: panel.url)
         }
     }
 
+    func finishAppSelection(_ response: NSApplication.ModalResponse, url: URL?) {
+        guard response == .OK, let url else { return }
+        target = url
+        defaults.set(url, forKey: "appTarget")
+    }
+
     func refreshPermission() {
-        accessibility = CGPreflightPostEventAccess()
+        accessibility = checkAccessibility()
     }
 
     func requestPermission() {
@@ -61,10 +78,22 @@ final class TouchEdgeModel {
     }
 
     var targetName: String { target.deletingPathExtension().lastPathComponent }
-    var libraryName: String { appLibrary?.contains("Launchpad") == true ? "Launchpad" : "Apps" }
+    var libraryName: String {
+        appLibrary.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "Applications"
+    }
 
-    private func receive(_ sample: TouchSample?, count: Int, time: Double) {
-        guard mode != .off, let gesture = recognizer.process(sample, count: count, time: time) else { return }
+    var needsAccessibility: Bool { connected && mode == .active && !accessibility }
+
+    var panelStatus: String {
+        if !connected { return "เชื่อมต่อแทร็กแพดไม่ได้" }
+        if needsAccessibility && lastGesture == nil { return "ต้องเปิดสิทธิ์สำหรับคำสั่งระบบ" }
+        return status
+    }
+
+    func receive(_ sample: TouchSample?, count: Int, time: Double) {
+        guard connected, mode != .off,
+              let gesture = recognizer.process(sample, count: count, time: time) else { return }
+        lastGesture = gesture
         switch gesture {
         case let .step(edge, up):
             status = (up ? "เพิ่ม" : "ลด") + (edge == .brightness ? "ความสว่าง" : "เสียง")
@@ -95,10 +124,7 @@ final class TouchEdgeModel {
         }
 
         refreshPermission()
-        guard accessibility else {
-            status = "เปิดสิทธิ์ Accessibility เพื่อส่งคำสั่ง"
-            return
-        }
+        guard accessibility else { return }
 
         switch gesture {
         case let .step(.brightness, up):
@@ -131,119 +157,5 @@ final class TouchEdgeModel {
             )
             event?.cgEvent?.post(tap: .cghidEventTap)
         }
-    }
-}
-
-struct TouchEdgePanel: View {
-    @Bindable var model: TouchEdgeModel
-    private let indigo = Color(red: 0.73, green: 0.72, blue: 1)
-    private let mint = Color(red: 0.52, green: 0.92, blue: 0.77)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 11) {
-                Image(systemName: "hand.point.up.left")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(mint)
-                    .frame(width: 42, height: 42)
-                    .background(mint.opacity(0.14), in: .rect(cornerRadius: 12))
-                Text("TouchEdge").font(.system(size: 23, weight: .semibold))
-                Spacer()
-                Button {
-                    NSApp.terminate(nil)
-                } label: {
-                    Image(systemName: "power").padding(5)
-                }
-                .help("ออกจาก TouchEdge")
-                .accessibilityLabel("ออกจาก TouchEdge")
-            }
-
-            Picker("โหมด", selection: $model.mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .disabled(!model.connected)
-
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    tile("viewfinder", "เลือกพื้นที่แคป", indigo)
-                    Button { model.selectApp() } label: {
-                        tile("arrow.up.forward.app", model.targetName, indigo)
-                    }
-                    .buttonStyle(.plain)
-                    .help("เลือกแอปสำหรับมุมบนขวา")
-                    .accessibilityLabel("เลือกแอปสำหรับมุมบนขวา ตอนนี้เป็น " + model.targetName)
-                }
-                HStack {
-                    Label("ความสว่าง", systemImage: "sun.max")
-                    Spacer()
-                    Image(systemName: "arrow.up.arrow.down").accessibilityHidden(true)
-                    Spacer()
-                    Label("เสียง", systemImage: "speaker.wave.2")
-                }
-                .foregroundStyle(mint)
-                .padding(.horizontal, 10)
-                .frame(height: 46)
-                HStack(spacing: 8) {
-                    tile("square.grid.2x2", model.libraryName, indigo)
-                    tile("lock", "ล็อกหน้าจอ", indigo)
-                }
-            }
-            .padding(8)
-            .background(.black.opacity(0.23), in: .rect(cornerRadius: 16))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.12))
-            }
-
-            Text("ปัดขึ้น–ลงที่ริมด้วยนิ้วเดียว หรือแตะเบา ๆ สองครั้งที่มุม")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
-            Label(model.status, systemImage: model.connected ? "waveform.path" : "exclamationmark.circle")
-                .foregroundStyle(model.connected ? mint : .orange)
-                .font(.callout)
-
-            if model.mode == .preview {
-                Text("โหมดทดลองแสดงท่าที่ตรวจเจอเมื่อเปิดแผงนี้")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if model.mode == .active && !model.accessibility {
-                Button("เปิดการตั้งค่า Accessibility") { model.requestPermission() }
-                Button("ตรวจสอบสิทธิ์อีกครั้ง") { model.refreshPermission() }
-                    .buttonStyle(.plain)
-                    .font(.caption)
-            }
-        }
-        .padding(18)
-        .frame(width: 361)
-        .background(Color(red: 0.09, green: 0.10, blue: 0.15))
-        .environment(\.colorScheme, .dark)
-        .onAppear { model.refreshPermission() }
-    }
-
-    private func tile(_ symbol: String, _ title: String, _ tint: Color) -> some View {
-        Label(title, systemImage: symbol)
-            .font(.callout.weight(.medium))
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-            .padding(.horizontal, 10)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.12), in: .rect(cornerRadius: 9))
-    }
-}
-
-@main
-struct TouchEdgeApp: App {
-    @State private var model = TouchEdgeModel()
-
-    var body: some Scene {
-        MenuBarExtra("TouchEdge", systemImage: "hand.point.up.left") {
-            TouchEdgePanel(model: model)
-        }
-        .menuBarExtraStyle(.window)
     }
 }
