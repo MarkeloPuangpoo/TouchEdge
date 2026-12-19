@@ -99,20 +99,12 @@ struct TouchEdgePanel: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            Canvas { context, _ in
-                let strokes = [
-                    CGRect(x: 8.5, y: 11.22, width: 2.21, height: 11.56),
-                    CGRect(x: 23.29, y: 11.22, width: 2.21, height: 11.56),
-                    CGRect(x: 12.58, y: 11.22, width: 4.42, height: 2.21),
-                    CGRect(x: 17, y: 20.57, width: 4.42, height: 2.21)
-                ]
-                for stroke in strokes {
-                    context.fill(Path(roundedRect: stroke, cornerRadius: 1), with: .color(PanelColor.accent))
-                }
-            }
-            .frame(width: 34, height: 34)
-            .background(PanelColor.mark, in: .rect(cornerRadius: 10))
-            .accessibilityHidden(true)
+            TouchEdgeMark()
+                .fill(PanelColor.accent)
+                .frame(width: 18, height: 14)
+                .frame(width: 34, height: 34)
+                .background(PanelColor.mark, in: .rect(cornerRadius: 10))
+                .accessibilityHidden(true)
 
             Text("TouchEdge")
                 .font(PanelFonts.title(21))

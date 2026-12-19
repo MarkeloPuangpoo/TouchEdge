@@ -13,5 +13,5 @@ rmdir "$scratch"' EXIT
 xcrun swiftc Gesture.swift Tests/GestureTests.swift -o "$gesture_tests"
 "$gesture_tests"
 
-xcrun swiftc Gesture.swift Trackpad.swift TouchEdge.swift TouchEdgePanel.swift Tests/PanelTests.swift -o "$panel_tests"
+xcrun swiftc Gesture.swift Trackpad.swift TouchEdge.swift TouchEdgeMark.swift TouchEdgePanel.swift Tests/PanelTests.swift -o "$panel_tests"
 "$panel_tests" "$@"
