@@ -1,0 +1,19 @@
+# Build products
+/build/
+/.build/
+/DerivedData/
+*.app/
+*.dSYM/
+
+# macOS and Xcode local files
+.DS_Store
+xcuserdata/
+*.xcuserstate
+/.swiftpm/xcode/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+AGENTS.md
